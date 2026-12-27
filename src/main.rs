@@ -14,8 +14,16 @@ use cargo_thin::domain::scan_projects;
 use cargo_thin::ui::app::AppMode;
 use cargo_thin::ui::{handle_event, render_app, App};
 
+mod self_update;
+
 fn main() -> io::Result<()> {
     let mut raw_args: Vec<String> = std::env::args().collect();
+    if raw_args.get(1).is_some_and(|a| a == "update") {
+        let yes = raw_args.iter().skip(2).any(|a| a == "-y" || a == "--yes");
+        self_update::run_update_cli(yes).map_err(io::Error::other)?;
+        return Ok(());
+    }
+    let update_rx = self_update::spawn_background_check();
     if raw_args.len() > 1 && raw_args[1] == "thin" {
         raw_args.remove(1);
     }
@@ -58,6 +66,7 @@ fn main() -> io::Result<()> {
         crossterm::cursor::Show
     )?;
     terminal.show_cursor()?;
+    self_update::report_if_ready(update_rx);
 
     res
 }
