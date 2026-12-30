@@ -99,11 +99,10 @@ fn render_project_table(frame: &mut Frame, app: &App, area: Rect) {
         .iter()
         .enumerate()
         .map(|(idx, p)| {
-            let checkbox = if p.selected { "[✓] " } else { "[ ] " };
-            let cb_style = if p.selected {
-                theme.accent_cyan
+            let checkbox = if p.selected {
+                Span::styled("[✓] ", theme.accent_cyan)
             } else {
-                theme.text_muted
+                Span::styled("[ ] ", theme.text_muted)
             };
 
             let name_style = if idx == app.selected_index {
@@ -113,13 +112,14 @@ fn render_project_table(frame: &mut Frame, app: &App, area: Rect) {
             };
 
             let percent = p.reclaimable_percent(app.keep_both);
+            let kept = p.preserved_binaries(app.keep_both).count();
             let gauge_str = format!("{percent:>3.0}%");
 
             Row::new(vec![
-                Span::styled(checkbox, cb_style),
+                checkbox,
                 Span::styled(&p.package_name, name_style),
                 Span::styled(format_bytes(p.total_target_bytes), theme.accent_amber),
-                Span::styled(format!("{}", p.binaries.len()), theme.text_muted),
+                Span::styled(kept.to_string(), theme.text_muted),
                 Span::styled(gauge_str, theme.accent_green),
             ])
             .height(1)
@@ -168,7 +168,7 @@ fn render_inspector(frame: &mut Frame, app: &App, area: Rect) {
     ];
 
     append_inspector_breakdown(project, &theme, &mut lines);
-    append_inspector_binaries(project, &theme, &mut lines);
+    append_inspector_binaries(project, app.keep_both, &theme, &mut lines);
 
     let reclaimable = format_bytes(project.reclaimable_bytes(app.keep_both));
     let pct = project.reclaimable_percent(app.keep_both);
@@ -216,7 +216,12 @@ fn append_inspector_breakdown<'a>(project: &ProjectInfo, theme: &Theme, lines: &
     lines.push(Line::from(""));
 }
 
-fn append_inspector_binaries<'a>(project: &ProjectInfo, theme: &Theme, lines: &mut Vec<Line<'a>>) {
+fn append_inspector_binaries<'a>(
+    project: &ProjectInfo,
+    keep_both: bool,
+    theme: &Theme,
+    lines: &mut Vec<Line<'a>>,
+) {
     lines.push(Line::from(Span::styled(
         "── Preserved Binaries (ELF) ──",
         theme.header,
@@ -227,7 +232,7 @@ fn append_inspector_binaries<'a>(project: &ProjectInfo, theme: &Theme, lines: &m
             theme.text_muted,
         )));
     } else {
-        for b in &project.binaries {
+        for b in project.preserved_binaries(keep_both) {
             lines.push(Line::from(vec![
                 Span::styled("  ✓ [ELF] ", theme.accent_green),
                 Span::styled(format!("{}/{} ", b.profile, b.filename), theme.text_primary),

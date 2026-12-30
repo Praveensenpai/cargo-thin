@@ -67,6 +67,7 @@ fn setup_mock_project(root: &Path) -> (ProjectInfo, PathBuf, PathBuf) {
             },
         ],
         breakdown: TargetBreakdown::default(),
+        reclaimable: Default::default(),
         selected: true,
     };
 

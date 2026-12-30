@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::domain::elf::is_valid_elf_executable;
-use crate::domain::project::{BinaryArtifact, ProfileKind, ProjectInfo};
+use crate::domain::project::{BinaryArtifact, ProjectInfo};
+use crate::domain::scanner::refresh;
 
 #[derive(Debug, Error)]
 pub enum CleanError {
@@ -32,53 +33,40 @@ struct StagedBinary {
 }
 
 pub fn clean_project(project: &ProjectInfo, keep_both: bool) -> Result<CleanReport, CleanError> {
-    let to_preserve = select_binaries_to_preserve(&project.binaries, keep_both);
+    clean_and_refresh(&mut project.clone(), keep_both)
+}
+
+pub(crate) fn clean_and_refresh(
+    project: &mut ProjectInfo,
+    keep_both: bool,
+) -> Result<CleanReport, CleanError> {
+    let (plan, exclusive_before) = refresh(project)?;
+    let bytes_before = project.total_target_bytes;
+    let to_preserve: Vec<_> = project.preserved_binaries(keep_both).collect();
     let stage_dir = project.target_path.join(".cargo_thin_stage");
 
-    if stage_dir.exists() {
-        let _ = fs::remove_dir_all(&stage_dir);
-    }
-    fs::create_dir_all(&stage_dir)?;
+    fs::create_dir(&stage_dir)?;
 
-    let staged = stage_binaries(&project.target_path, &to_preserve, &stage_dir)?;
+    let staged =
+        stage_binaries(&project.target_path, &to_preserve, &stage_dir).inspect_err(|_| {
+            let _ = fs::remove_dir_all(&stage_dir);
+        })?;
 
-    purge_intermediate_artifacts(&project.target_path, keep_both)?;
-
+    let result = plan.purge(keep_both);
     restore_staged_binaries(&project.target_path, &staged)?;
+    fs::remove_dir_all(&stage_dir)?;
+    result?;
 
-    if stage_dir.exists() {
-        let _ = fs::remove_dir_all(&stage_dir);
-    }
-
-    let bytes_after = measure_dir_size(&project.target_path);
-    let bytes_freed = project.total_target_bytes.saturating_sub(bytes_after);
+    let (_, exclusive_after) = refresh(project)?;
+    let bytes_freed = exclusive_before.saturating_sub(exclusive_after);
 
     Ok(CleanReport {
         package_name: project.package_name.clone(),
-        bytes_before: project.total_target_bytes,
-        bytes_after,
+        bytes_before,
+        bytes_after: project.total_target_bytes,
         bytes_freed,
         binaries_preserved: staged.len(),
     })
-}
-
-fn select_binaries_to_preserve(
-    binaries: &[BinaryArtifact],
-    keep_both: bool,
-) -> Vec<&BinaryArtifact> {
-    if keep_both {
-        return binaries.iter().collect();
-    }
-
-    let has_release = binaries.iter().any(|b| b.profile == ProfileKind::Release);
-    if has_release {
-        binaries
-            .iter()
-            .filter(|b| b.profile == ProfileKind::Release)
-            .collect()
-    } else {
-        binaries.iter().collect()
-    }
 }
 
 fn stage_binaries(
@@ -94,7 +82,10 @@ fn stage_binaries(
         };
 
         let stage_file = stage_dir.join(format!("staged_bin_{idx}"));
-        fs::copy(&bin.path, &stage_file)?;
+        // Keep the same allocation even if the entire debug directory is removed.
+        if fs::hard_link(&bin.path, &stage_file).is_err() {
+            fs::copy(&bin.path, &stage_file)?;
+        }
 
         staged.push(StagedBinary {
             staged_path: stage_file,
@@ -106,63 +97,6 @@ fn stage_binaries(
     Ok(staged)
 }
 
-fn purge_intermediate_artifacts(target_dir: &Path, keep_both: bool) -> Result<(), CleanError> {
-    let debug_dir = target_dir.join("debug");
-    let release_dir = target_dir.join("release");
-
-    if !keep_both && release_dir.is_dir() && debug_dir.is_dir() {
-        let _ = fs::remove_dir_all(&debug_dir);
-    } else if debug_dir.is_dir() {
-        purge_profile_dir(&debug_dir)?;
-    }
-
-    if release_dir.is_dir() {
-        purge_profile_dir(&release_dir)?;
-    }
-
-    let tmp_dir = target_dir.join("tmp");
-    if tmp_dir.is_dir() {
-        let _ = fs::remove_dir_all(tmp_dir);
-    }
-
-    let rustc_info = target_dir.join(".rustc_info.json");
-    if rustc_info.is_file() {
-        let _ = fs::remove_file(rustc_info);
-    }
-
-    Ok(())
-}
-
-fn purge_profile_dir(profile_dir: &Path) -> io::Result<()> {
-    let subdirs = ["deps", "incremental", "build", ".fingerprint", "examples"];
-    for sub in subdirs {
-        let p = profile_dir.join(sub);
-        if p.is_dir() {
-            let _ = fs::remove_dir_all(p);
-        }
-    }
-
-    let Ok(entries) = fs::read_dir(profile_dir) else {
-        return Ok(());
-    };
-
-    for entry in entries.flatten() {
-        clean_extraneous_file(&entry.path());
-    }
-
-    Ok(())
-}
-
-fn clean_extraneous_file(path: &Path) {
-    if !path.is_file() {
-        return;
-    }
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    if name.ends_with(".d") || name.ends_with(".rlib") || name.ends_with(".rmeta") {
-        let _ = fs::remove_file(path);
-    }
-}
-
 fn restore_staged_binaries(target_dir: &Path, staged: &[StagedBinary]) -> Result<(), CleanError> {
     for item in staged {
         let dest = target_dir.join(&item.target_rel_path);
@@ -170,7 +104,9 @@ fn restore_staged_binaries(target_dir: &Path, staged: &[StagedBinary]) -> Result
             fs::create_dir_all(parent)?;
         }
 
-        fs::copy(&item.staged_path, &dest)?;
+        if !dest.try_exists()? && fs::hard_link(&item.staged_path, &dest).is_err() {
+            fs::copy(&item.staged_path, &dest)?;
+        }
         let meta = fs::metadata(&dest)?;
         let mut perms = meta.permissions();
         perms.set_mode(0o755);
@@ -194,14 +130,4 @@ fn restore_staged_binaries(target_dir: &Path, staged: &[StagedBinary]) -> Result
     }
 
     Ok(())
-}
-
-fn measure_dir_size(dir: &Path) -> u64 {
-    walkdir::WalkDir::new(dir)
-        .into_iter()
-        .flatten()
-        .filter(|e| e.file_type().is_file())
-        .filter_map(|e| e.metadata().ok())
-        .map(|m| m.len())
-        .sum()
 }

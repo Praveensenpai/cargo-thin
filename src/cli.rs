@@ -10,7 +10,7 @@ use crate::domain::scanner::scan_projects;
 #[command(name = "cargo-thin")]
 #[command(bin_name = "cargo thin")]
 #[command(author = "Praveen Senpai <pvnt20@gmail.com>")]
-#[command(version = "0.1.0")]
+#[command(version)]
 #[command(about = "Intelligent Rust target purger that preserves compiled binaries")]
 pub struct CliArgs {
     /// Root directory to scan for Rust projects (defaults to current directory)
@@ -90,8 +90,7 @@ fn print_audit_table(canonical: &Path, projects: &[ProjectInfo], keep_both: bool
         let bin_desc = if p.binaries.is_empty() {
             "None".to_string()
         } else {
-            p.binaries
-                .iter()
+            p.preserved_binaries(keep_both)
                 .map(|b| format!("{}/{}", b.profile, b.filename))
                 .collect::<Vec<_>>()
                 .join(", ")

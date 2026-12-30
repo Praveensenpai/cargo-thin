@@ -4,7 +4,8 @@ use toml::Value;
 use walkdir::WalkDir;
 
 use crate::domain::elf::is_valid_elf_executable;
-use crate::domain::project::{BinaryArtifact, ProfileKind, ProjectInfo, TargetBreakdown};
+use crate::domain::project::{BinaryArtifact, ProfileKind, ProjectInfo};
+use crate::infra::{cleanup::CleanupPlan, usage::Usage};
 
 pub fn scan_projects(root: &Path) -> Vec<ProjectInfo> {
     let mut projects = Vec::new();
@@ -26,8 +27,9 @@ pub fn scan_projects(root: &Path) -> Vec<ProjectInfo> {
         if !target_dir.is_dir() {
             continue;
         }
-        if let Some(info) = inspect_project(project_dir, &target_dir) {
-            projects.push(info);
+        match inspect_project(project_dir, &target_dir) {
+            Ok(info) => projects.push(info),
+            Err(e) => eprintln!("Cannot measure {}: {e}", target_dir.display()),
         }
     }
 
@@ -35,7 +37,7 @@ pub fn scan_projects(root: &Path) -> Vec<ProjectInfo> {
     projects
 }
 
-fn inspect_project(project_dir: &Path, target_dir: &Path) -> Option<ProjectInfo> {
+fn inspect_project(project_dir: &Path, target_dir: &Path) -> std::io::Result<ProjectInfo> {
     let cargo_toml_path = project_dir.join("Cargo.toml");
     let package_name = parse_package_name(&cargo_toml_path).unwrap_or_else(|| {
         project_dir
@@ -44,18 +46,26 @@ fn inspect_project(project_dir: &Path, target_dir: &Path) -> Option<ProjectInfo>
             .unwrap_or_else(|| "unknown".to_string())
     });
 
-    let binaries = discover_binaries(target_dir, &package_name);
-    let (total_bytes, breakdown) = analyze_target_directory(target_dir);
-
-    Some(ProjectInfo {
+    let mut project = ProjectInfo {
         root_path: project_dir.to_path_buf(),
         package_name,
         target_path: target_dir.to_path_buf(),
-        total_target_bytes: total_bytes,
-        binaries,
-        breakdown,
         selected: true,
-    })
+        ..ProjectInfo::default()
+    };
+    refresh(&mut project)?;
+    Ok(project)
+}
+
+pub(crate) fn refresh(project: &mut ProjectInfo) -> std::io::Result<(CleanupPlan, u64)> {
+    let target = &project.target_path;
+    project.binaries = discover_binaries(target);
+    let plan = CleanupPlan::new(project)?;
+    let usage = Usage::measure(target, &plan)?;
+    project.total_target_bytes = usage.total;
+    project.breakdown = usage.breakdown;
+    project.reclaimable = usage.reclaimable;
+    Ok((plan, usage.exclusive))
 }
 
 fn parse_package_name(cargo_toml_path: &Path) -> Option<String> {
@@ -65,7 +75,7 @@ fn parse_package_name(cargo_toml_path: &Path) -> Option<String> {
     Some(name.to_string())
 }
 
-fn discover_binaries(target_dir: &Path, _pkg_name: &str) -> Vec<BinaryArtifact> {
+fn discover_binaries(target_dir: &Path) -> Vec<BinaryArtifact> {
     let mut binaries = Vec::new();
     let profiles = [
         (ProfileKind::Release, target_dir.join("release")),
@@ -73,7 +83,7 @@ fn discover_binaries(target_dir: &Path, _pkg_name: &str) -> Vec<BinaryArtifact> 
     ];
 
     for (kind, profile_dir) in profiles {
-        if !profile_dir.is_dir() {
+        if !profile_dir.is_dir() || profile_dir.is_symlink() {
             continue;
         }
 
@@ -83,7 +93,7 @@ fn discover_binaries(target_dir: &Path, _pkg_name: &str) -> Vec<BinaryArtifact> 
 
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_file() && is_valid_elf_executable(&path) {
+            if !path.is_symlink() && is_valid_elf_executable(&path) {
                 let filename = path
                     .file_name()
                     .unwrap_or_default()
@@ -103,42 +113,4 @@ fn discover_binaries(target_dir: &Path, _pkg_name: &str) -> Vec<BinaryArtifact> 
     }
 
     binaries
-}
-
-fn analyze_target_directory(target_dir: &Path) -> (u64, TargetBreakdown) {
-    let mut total_bytes = 0u64;
-    let mut breakdown = TargetBreakdown::default();
-
-    for entry in WalkDir::new(target_dir).into_iter().flatten() {
-        if !entry.file_type().is_file() {
-            continue;
-        }
-
-        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-        total_bytes = total_bytes.saturating_add(size);
-
-        categorize_path(entry.path(), target_dir, size, &mut breakdown);
-    }
-
-    (total_bytes, breakdown)
-}
-
-fn categorize_path(path: &Path, target_dir: &Path, size: u64, breakdown: &mut TargetBreakdown) {
-    let Ok(rel) = path.strip_prefix(target_dir) else {
-        breakdown.other_bytes = breakdown.other_bytes.saturating_add(size);
-        return;
-    };
-
-    let rel_str = rel.to_string_lossy();
-    if rel_str.contains("/deps/") || rel_str.starts_with("deps/") {
-        breakdown.deps_bytes = breakdown.deps_bytes.saturating_add(size);
-    } else if rel_str.contains("/incremental/") || rel_str.starts_with("incremental/") {
-        breakdown.incremental_bytes = breakdown.incremental_bytes.saturating_add(size);
-    } else if rel_str.contains("/build/") || rel_str.starts_with("build/") {
-        breakdown.build_bytes = breakdown.build_bytes.saturating_add(size);
-    } else if rel_str.contains("/.fingerprint/") || rel_str.starts_with(".fingerprint/") {
-        breakdown.fingerprint_bytes = breakdown.fingerprint_bytes.saturating_add(size);
-    } else {
-        breakdown.other_bytes = breakdown.other_bytes.saturating_add(size);
-    }
 }

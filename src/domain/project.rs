@@ -34,7 +34,13 @@ pub struct TargetBreakdown {
     pub other_bytes: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Reclaimable {
+    pub prefer_release: u64,
+    pub keep_both: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProjectInfo {
     pub root_path: PathBuf,
     pub package_name: String,
@@ -42,33 +48,35 @@ pub struct ProjectInfo {
     pub total_target_bytes: u64,
     pub binaries: Vec<BinaryArtifact>,
     pub breakdown: TargetBreakdown,
+    #[serde(default)]
+    pub reclaimable: Reclaimable,
     pub selected: bool,
 }
 
 impl ProjectInfo {
-    pub fn preserved_binaries_bytes(&self, keep_both: bool) -> u64 {
-        if keep_both {
-            return self.binaries.iter().map(|b| b.size_bytes).sum();
-        }
-
-        let has_release = self
-            .binaries
-            .iter()
-            .any(|b| b.profile == ProfileKind::Release);
-        if has_release {
-            self.binaries
+    pub fn preserved_binaries(&self, keep_both: bool) -> impl Iterator<Item = &BinaryArtifact> {
+        let release_only = !keep_both
+            && self
+                .binaries
                 .iter()
-                .filter(|b| b.profile == ProfileKind::Release)
-                .map(|b| b.size_bytes)
-                .sum()
-        } else {
-            self.binaries.iter().map(|b| b.size_bytes).sum()
-        }
+                .any(|b| b.profile == ProfileKind::Release);
+        self.binaries
+            .iter()
+            .filter(move |b| !release_only || b.profile == ProfileKind::Release)
+    }
+
+    pub fn preserved_binaries_bytes(&self, keep_both: bool) -> u64 {
+        self.preserved_binaries(keep_both)
+            .map(|b| b.size_bytes)
+            .sum()
     }
 
     pub fn reclaimable_bytes(&self, keep_both: bool) -> u64 {
-        let preserved = self.preserved_binaries_bytes(keep_both);
-        self.total_target_bytes.saturating_sub(preserved)
+        if keep_both {
+            self.reclaimable.keep_both
+        } else {
+            self.reclaimable.prefer_release
+        }
     }
 
     pub fn reclaimable_percent(&self, keep_both: bool) -> f64 {
@@ -114,13 +122,13 @@ pub fn format_bytes(bytes: u64) -> String {
 
     let b = bytes as f64;
     if b >= TIB {
-        format!("{:.2} TB", b / TIB)
+        format!("{:.2} TiB", b / TIB)
     } else if b >= GIB {
-        format!("{:.2} GB", b / GIB)
+        format!("{:.2} GiB", b / GIB)
     } else if b >= MIB {
-        format!("{:.2} MB", b / MIB)
+        format!("{:.2} MiB", b / MIB)
     } else if b >= KIB {
-        format!("{:.2} KB", b / KIB)
+        format!("{:.2} KiB", b / KIB)
     } else {
         format!("{bytes} B")
     }

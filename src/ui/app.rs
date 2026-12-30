@@ -1,15 +1,12 @@
 use std::sync::mpsc;
 
-use crate::domain::cleaner::{clean_project, CleanReport};
+use crate::domain::cleaner::{clean_and_refresh, CleanReport};
 use crate::domain::project::{ProjectInfo, SortOrder};
 
 #[derive(Debug)]
 pub enum CleanEvent {
-    Progress {
-        current: usize,
-        total: usize,
-        name: String,
-    },
+    Progress { current: usize, name: String },
+    Updated(Box<ProjectInfo>),
     Done(Vec<CleanReport>),
     Error(String),
 }
@@ -147,7 +144,7 @@ impl App {
             .collect();
 
         let (tx, rx) = mpsc::channel::<CleanEvent>();
-        std::thread::spawn(move || run_clean_worker(projects, keep_both, total, tx));
+        std::thread::spawn(move || run_clean_worker(projects, keep_both, tx));
 
         self.mode = AppMode::Cleaning {
             rx,
@@ -162,7 +159,7 @@ impl App {
         let AppMode::Cleaning {
             ref rx,
             ref mut current,
-            ref mut total,
+            total: _,
             ref mut current_name,
             ref mut tick,
         } = self.mode
@@ -171,54 +168,32 @@ impl App {
         };
 
         *tick = tick.wrapping_add(1);
-        let (new_mode, errors) = drain_clean_events(rx, current, total, current_name);
+        let (new_mode, errors) = drain_clean_events(rx, current, current_name, &mut self.projects);
 
         if !errors.is_empty() {
             self.status_message = Some(errors.join(" | "));
         }
 
         if let Some(mode) = new_mode {
-            self.finish_cleaning(mode);
-        }
-    }
-
-    fn finish_cleaning(&mut self, next_mode: AppMode) {
-        if let AppMode::SummaryModal(ref reports) = next_mode {
-            self.update_project_sizes(reports);
-        }
-        self.mode = next_mode;
-        self.apply_sort();
-    }
-
-    fn update_project_sizes(&mut self, reports: &[CleanReport]) {
-        for r in reports {
-            if let Some(p) = self
-                .projects
-                .iter_mut()
-                .find(|p| p.package_name == r.package_name)
-            {
-                p.total_target_bytes = r.bytes_after;
-                p.selected = false;
-            }
+            self.mode = mode;
+            self.apply_sort();
         }
     }
 }
 
-fn run_clean_worker(
-    projects: Vec<ProjectInfo>,
-    keep_both: bool,
-    total: usize,
-    tx: mpsc::Sender<CleanEvent>,
-) {
+fn run_clean_worker(projects: Vec<ProjectInfo>, keep_both: bool, tx: mpsc::Sender<CleanEvent>) {
     let mut reports = Vec::new();
-    for (idx, project) in projects.iter().enumerate() {
+    for (idx, mut project) in projects.into_iter().enumerate() {
         let _ = tx.send(CleanEvent::Progress {
             current: idx + 1,
-            total,
             name: project.package_name.clone(),
         });
-        match clean_project(project, keep_both) {
-            Ok(report) => reports.push(report),
+        match clean_and_refresh(&mut project, keep_both) {
+            Ok(report) => {
+                reports.push(report);
+                project.selected = false;
+                let _ = tx.send(CleanEvent::Updated(Box::new(project)));
+            }
             Err(e) => {
                 let _ = tx.send(CleanEvent::Error(format!(
                     "Failed cleaning {}: {e}",
@@ -230,24 +205,29 @@ fn run_clean_worker(
     let _ = tx.send(CleanEvent::Done(reports));
 }
 
+fn replace_project(projects: &mut [ProjectInfo], updated: ProjectInfo) {
+    if let Some(project) = projects
+        .iter_mut()
+        .find(|p| p.target_path == updated.target_path)
+    {
+        *project = updated;
+    }
+}
+
 fn drain_clean_events(
     rx: &mpsc::Receiver<CleanEvent>,
     current: &mut usize,
-    total: &mut usize,
     current_name: &mut String,
+    projects: &mut [ProjectInfo],
 ) -> (Option<AppMode>, Vec<String>) {
     let mut errors = Vec::new();
     while let Ok(event) = rx.try_recv() {
         match event {
-            CleanEvent::Progress {
-                current: c,
-                total: t,
-                name,
-            } => {
+            CleanEvent::Progress { current: c, name } => {
                 *current = c;
-                *total = t;
                 *current_name = name;
             }
+            CleanEvent::Updated(updated) => replace_project(projects, *updated),
             CleanEvent::Error(msg) => errors.push(msg),
             CleanEvent::Done(reports) => return (Some(AppMode::SummaryModal(reports)), errors),
         }
