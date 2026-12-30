@@ -90,7 +90,7 @@ cargo thin --path ~/Projects --json
 |:---|:---|
 | <kbd>j</kbd> / <kbd>↓</kbd> | Move cursor down |
 | <kbd>k</kbd> / <kbd>↑</kbd> | Move cursor up |
-| <kbd>Space</kbd> | Toggle project selection `[✓]` |
+| <kbd>Space</kbd> | Toggle project selection `[]` |
 | <kbd>a</kbd> | Select All / Deselect All |
 | <kbd>s</kbd> | Cycle sort order (*Target Size Desc* → *Reclaimable Desc* → *Name Asc*) |
 | <kbd>p</kbd> | Toggle preservation policy (*Prefer Release* vs *Keep Both*) |
