@@ -9,7 +9,9 @@ use ratatui::Terminal;
 use std::io::{self, stdout, IsTerminal};
 use std::time::Duration;
 
-use cargo_thin::cli::{run_headless, CliArgs};
+use std::process::ExitCode;
+
+use cargo_thin::cli::{run_headless, validate_headless_flags, CliArgs};
 use cargo_thin::domain::scan_projects;
 use cargo_thin::ui::app::AppMode;
 use cargo_thin::ui::{handle_event, render_app, App};
@@ -24,22 +26,34 @@ const UPDATE: koushin::UpdateConfig = koushin::UpdateConfig::new(
     "cargo-thin-x86_64-linux.tar.gz",
 ));
 
-fn main() -> io::Result<()> {
-    let mut raw_args: Vec<String> = std::env::args().collect();
+fn main() -> ExitCode {
+    match run_main() {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_main() -> io::Result<ExitCode> {
+    let raw_args: Vec<String> = std::env::args().collect();
     if raw_args.get(1).is_some_and(|a| a == "update") {
         let yes = raw_args.iter().skip(2).any(|a| a == "-y" || a == "--yes");
         koushin::run_update_cli(&UPDATE, yes).map_err(io::Error::other)?;
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
     let update_rx = koushin::spawn_background_check(&UPDATE);
-    if raw_args.len() > 1 && raw_args[1] == "thin" {
-        raw_args.remove(1);
-    }
     let args = CliArgs::parse_from(raw_args);
 
     // Headless mode if flags set or stdout is piped
     if args.dry_run || args.json || args.plain || args.yes || !stdout().is_terminal() {
-        return run_headless(&args);
+        if let Err(msg) = validate_headless_flags(&args) {
+            eprintln!("error: {msg}");
+            return Ok(ExitCode::from(2));
+        }
+        run_headless(&args)?;
+        return Ok(ExitCode::SUCCESS);
     }
 
     let canonical = args
@@ -76,7 +90,8 @@ fn main() -> io::Result<()> {
     terminal.show_cursor()?;
     koushin::report_if_ready(&UPDATE, update_rx);
 
-    res
+    res?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run_loop(

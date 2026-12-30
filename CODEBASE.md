@@ -15,7 +15,7 @@ Entrypoint ──> CLI/Parser ──> Domain Logic ──> Infra/IO
 
 ## 3. Module & Interface Skeleton
 
-### `src/cli.rs` (Role: cli, Lines: 136)
+### `src/cli.rs` (Role: cli, Lines: 147)
 - **Responsibility**: Core cli logic in src/cli.rs
 - **Imports**: use clap :: Parser , use std :: io , use std :: path :: { Path , PathBuf } , use crate :: domain :: cleaner :: clean_project , use crate :: domain :: project :: { format_bytes , ProjectInfo } , use crate :: domain :: scanner :: scan_projects 
 - **Types & Enums**:
@@ -24,6 +24,7 @@ Entrypoint ──> CLI/Parser ──> Domain Logic ──> Infra/IO
   ```
 - **Public Functions & Signatures**:
   ```rust
+  fn validate_headless_flags (args : & CliArgs) -> Result < () , & 'static str >
   fn run_headless (args : & CliArgs) -> io :: Result < () >
   ```
 
@@ -107,9 +108,9 @@ Entrypoint ──> CLI/Parser ──> Domain Logic ──> Infra/IO
 ### `src/lib.rs` (Role: general, Lines: 4)
 - **Responsibility**: Core general logic in src/lib.rs
 
-### `src/main.rs` (Role: general, Lines: 109)
+### `src/main.rs` (Role: general, Lines: 124)
 - **Responsibility**: Core general logic in src/main.rs
-- **Imports**: use clap :: Parser , use crossterm :: event :: { self , Event } , use crossterm :: execute , use crossterm :: terminal :: { disable_raw_mode , enable_raw_mode , EnterAlternateScreen , LeaveAlternateScreen , } , use ratatui :: backend :: CrosstermBackend , use ratatui :: Terminal , use std :: io :: { self , stdout , IsTerminal } , use std :: time :: Duration , use cargo_thin :: cli :: { run_headless , CliArgs } , use cargo_thin :: domain :: scan_projects , use cargo_thin :: ui :: app :: AppMode , use cargo_thin :: ui :: { handle_event , render_app , App } 
+- **Imports**: use clap :: Parser , use crossterm :: event :: { self , Event } , use crossterm :: execute , use crossterm :: terminal :: { disable_raw_mode , enable_raw_mode , EnterAlternateScreen , LeaveAlternateScreen , } , use ratatui :: backend :: CrosstermBackend , use ratatui :: Terminal , use std :: io :: { self , stdout , IsTerminal } , use std :: time :: Duration , use std :: process :: ExitCode , use cargo_thin :: cli :: { run_headless , validate_headless_flags , CliArgs } , use cargo_thin :: domain :: scan_projects , use cargo_thin :: ui :: app :: AppMode , use cargo_thin :: ui :: { handle_event , render_app , App } 
 
 ### `src/ui/app.rs` (Role: tui, Lines: 236)
 - **Responsibility**: Core tui logic in src/ui/app.rs

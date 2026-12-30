@@ -13,7 +13,7 @@ Cargo Thin removes Rust build caches while keeping compiled Linux executables at
 
 ## How much space will cleanup free?
 
-Run `cargo thin --dry-run` to preview the current directory. For example, a build with a debug executable and several hard-linked Cargo artifacts produced this result.
+Run `cargo-thin --dry-run` to preview the current directory. For example, a build with a debug executable and several hard-linked Cargo artifacts produced this result.
 
 ```text
 PROJECT       TARGET SIZE    RECLAIMABLE    SAVINGS    PRESERVED BINARIES
@@ -63,23 +63,23 @@ install -Dm 755 cargo-thin ~/.local/bin/cargo-thin
 
 ```bash
 # Launch interactive TUI for current workspace
-cargo thin
+cargo-thin
 
 # Or inspect a specific directory
-cargo thin --path ~/Projects
+cargo-thin --path ~/Projects
 ```
 
 ### Non-Interactive / Scriptable CLI
 
 ```bash
 # Dry-run audit (prints sorted table without touching files)
-cargo thin --path ~/Projects --dry-run
+cargo-thin --path ~/Projects --dry-run
 
-# Clean all projects non-interactively
-cargo thin --path ~/Projects --all --yes
+# Clean all projects non-interactively (both --all and --yes are required)
+cargo-thin --path ~/Projects --all --yes
 
 # JSON export for CI / disk monitoring
-cargo thin --path ~/Projects --json
+cargo-thin --path ~/Projects --json
 ```
 
 ---
@@ -106,7 +106,7 @@ Cargo Thin scans the top level of `target/debug` and `target/release` for execut
 
 The cleaner removes build caches such as `deps/`, `incremental/`, `build/`, `.fingerprint/` and `examples/`. It stages selected binaries in `target/.cargo_thin_stage` and checks their size and ELF header after cleanup. If that staging directory already exists, cleanup stops for that project to protect any previous recovery files.
 
-In headless mode, `--yes` cleans all discovered projects unless you also specify `--dry-run` or `--json`. JSON output includes both estimates in bytes under `reclaimable.prefer_release` and `reclaimable.keep_both`. Individual binary sizes are file lengths.
+In headless mode, non-interactive cleanup requires **both** `--all` and `--yes` (even when only one project is found). Passing `--yes` without `--all` (unless `--dry-run` or `--json` is set) prints an error and exits with status code `2` without deleting anything. JSON output includes both estimates in bytes under `reclaimable.prefer_release` and `reclaimable.keep_both`. Individual binary sizes are file lengths.
 
 ## License
 

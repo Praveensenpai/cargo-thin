@@ -1,6 +1,6 @@
 [package]
 name = "cargo-thin"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2021"
 description = "Intelligent Rust target purger that preserves compiled binaries and reclaims gigabytes of build bloat"
 license = "MIT"

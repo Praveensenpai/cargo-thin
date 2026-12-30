@@ -8,7 +8,6 @@ use crate::domain::scanner::scan_projects;
 
 #[derive(Parser, Debug)]
 #[command(name = "cargo-thin")]
-#[command(bin_name = "cargo thin")]
 #[command(author = "Praveen Senpai <pvnt20@gmail.com>")]
 #[command(version)]
 #[command(about = "Intelligent Rust target purger that preserves compiled binaries")]
@@ -42,7 +41,19 @@ pub struct CliArgs {
     pub keep_both: bool,
 }
 
+/// Validates non-interactive flag combinations before running headless mode.
+pub fn validate_headless_flags(args: &CliArgs) -> Result<(), &'static str> {
+    if !args.dry_run && !args.json && args.yes && !args.all {
+        return Err("--yes requires --all for non-interactive cleanup.\n\
+             Pass --all --yes to clean all discovered projects, or --dry-run to preview.");
+    }
+    Ok(())
+}
+
 pub fn run_headless(args: &CliArgs) -> io::Result<()> {
+    if let Err(msg) = validate_headless_flags(args) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, msg));
+    }
     let canonical = args
         .path
         .canonicalize()
@@ -57,9 +68,9 @@ pub fn run_headless(args: &CliArgs) -> io::Result<()> {
 
     print_audit_table(&canonical, &projects, args.keep_both);
 
-    if args.dry_run || !args.yes {
+    if args.dry_run || !(args.all && args.yes) {
         if !args.dry_run {
-            println!("\nTip: Pass --yes to clean all selected projects non-interactively.");
+            println!("\nTip: Pass --all --yes to clean all discovered projects non-interactively.");
         }
         return Ok(());
     }
