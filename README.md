@@ -1,74 +1,72 @@
 <div align="center">
 
-# Cargo Thin · カーゴ・シン
+# cargo-thin
 
-Free up space from Rust builds while keeping the programs you use.
+**Clear heavy Rust build caches while keeping your compiled executables ready to run.**
 
-[![Download for Linux](https://img.shields.io/badge/Download_for_Linux-89b4fa?style=flat&logo=github&logoColor=1e1e2e)](https://github.com/Praveensenpai/cargo-thin/releases/latest) [![Get help](https://img.shields.io/badge/Get_help-cba6f7?style=flat&logo=github&logoColor=1e1e2e)](https://github.com/Praveensenpai/cargo-thin/issues)
+[![Download Latest](https://img.shields.io/badge/Download-Latest_Release-89b4fa?style=for-the-badge&logo=github&logoColor=1e1e2e)](https://github.com/Praveensenpai/cargo-thin/releases/latest)
+[![Quick Start](https://img.shields.io/badge/Quick_Start-Install-a6e3a1?style=for-the-badge&logo=linux&logoColor=1e1e2e)](#quick-start)
+[![Usage](https://img.shields.io/badge/Usage-Commands-cba6f7?style=for-the-badge&logo=gnubash&logoColor=1e1e2e)](#usage)
+[![Report Issue](https://img.shields.io/badge/Support-Issues-f38ba8?style=for-the-badge&logo=github&logoColor=1e1e2e)](https://github.com/Praveensenpai/cargo-thin/issues)
+
+![Release](https://img.shields.io/github/v/release/Praveensenpai/cargo-thin?style=flat-square&color=cba6f7)
+![Platform](https://img.shields.io/badge/Platform-Linux-FCC624?style=flat-square&logo=linux&logoColor=black)
+![License](https://img.shields.io/badge/License-MIT-89b4fa?style=flat-square)
 
 </div>
 
-## Get started
+---
 
-Install on 64-bit Intel or AMD Linux. You can preview savings without deleting anything.
+## <img src="https://api.iconify.design/lucide/sparkles.svg?color=%23cba6f7" width="18" height="18" align="absmiddle" /> Features
+
+| | Feature | What it does |
+| :---: | :--- | :--- |
+| <img src="https://api.iconify.design/lucide/hard-drive.svg?color=%23a6e3a1" width="16" height="16" /> | **Frees Huge Space** | Reclaims gigabytes of intermediate build files while keeping finished apps. |
+| <img src="https://api.iconify.design/lucide/eye.svg?color=%2389b4fa" width="16" height="16" /> | **Preview First** | Shows exact reclaimable space per project with `--dry-run` or `--json`. |
+| <img src="https://api.iconify.design/lucide/shield-check.svg?color=%23f9e2af" width="16" height="16" /> | **Safe Automation** | Requires both `--all` and `--yes` for non-interactive cleanup. |
+| <img src="https://api.iconify.design/lucide/layers.svg?color=%23cba6f7" width="16" height="16" /> | **Flexible Policies** | Keep release builds only, or keep both release and debug binaries (`-p`). |
+
+---
+
+## <img src="https://api.iconify.design/lucide/download.svg?color=%2389b4fa" width="18" height="18" align="absmiddle" /> Quick Start
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Praveensenpai/cargo-thin/main/install.sh | bash
 ```
 
-## Try it out
+Update anytime:
 
-- Run `cargo-thin --dry-run` in a project to see what you could free up.
-- Run `cargo-thin` to choose projects and review the selection before cleaning.
-
-Cleanup removes build caches, so your next build may take longer. Use `--keep-both` to keep both debug and release programs.
-
-For scripts, cleaning every project under a folder requires both `--all` and `--yes`.
-
-<details>
-<summary>Keyboard shortcuts</summary>
-
-| Key | Action |
-|:---|:---|
-| <kbd>j</kbd> / <kbd>↓</kbd> | Move cursor down |
-| <kbd>k</kbd> / <kbd>↑</kbd> | Move cursor up |
-| <kbd>Space</kbd> | Toggle project selection `[]` |
-| <kbd>a</kbd> | Select All / Deselect All |
-| <kbd>s</kbd> | Cycle sort order (*Target Size Desc* → *Reclaimable Desc* → *Name Asc*) |
-| <kbd>p</kbd> | Toggle preservation policy (*Prefer Release* vs *Keep Both*) |
-| <kbd>c</kbd> | Open confirmation modal & clean selected |
-| <kbd>?</kbd> | Open help dialog |
-| <kbd>q</kbd> / <kbd>Ctrl+C</kbd> | Quit application |
-
-</details>
-
-<details>
-<summary>Which files are kept</summary>
-
-Cargo Thin scans the top level of `target/debug` and `target/release` for executable ELF files. The default policy keeps release binaries when available and falls back to debug binaries otherwise. When both profile directories exist, the default cleanup removes the debug directory and restores any selected debug binaries. Use `--keep-both` or press `p` to keep both sets, including tools built only in debug mode.
-
-The cleaner removes build caches such as `deps/`, `incremental/`, `build/`, `.fingerprint/` and `examples/`. It stages selected binaries in `target/.cargo_thin_stage` and checks their size and ELF header after cleanup. If that staging directory already exists, cleanup stops for that project to protect any previous recovery files.
-
-In headless mode, non-interactive cleanup requires **both** `--all` and `--yes` (even when only one project is found). Passing `--yes` without `--all` (unless `--dry-run` or `--json` is set) prints an error and exits with status code `2` without deleting anything. JSON output includes both estimates in bytes under `reclaimable.prefer_release` and `reclaimable.keep_both`. Individual binary sizes are file lengths.
-
-</details>
-
-<details>
-<summary>How space savings are calculated</summary>
-
-Run `cargo-thin --dry-run` to preview the current directory. For example, a build with a debug executable and several hard-linked Cargo artifacts produced this result.
-
-```text
-PROJECT       TARGET SIZE    RECLAIMABLE    SAVINGS    PRESERVED BINARIES
-cargo-thin    646.35 MiB     602.44 MiB     93%        debug/cargo-thin
+```bash
+cargo-thin update
 ```
 
-Cargo Thin measures allocated file blocks. When two names point to the same file, it counts that space once. The space is reclaimable only if cleanup removes every hard link. A link outside the project or a retained binary keeps the allocation in use.
+<details>
+<summary>Build from source</summary>
 
-The estimate covers the selected cleanup policy. Files that stay in place, such as `CACHEDIR.TAG` and generated documentation, add to the target size only. After cleanup, Cargo Thin measures the space again. A second preview of an unchanged project with the same policy shows `0 B` reclaimable.
-
-Totals use binary units (1 MiB = 1,048,576 bytes). Directory overhead, open files, filesystem snapshots, shared extents and concurrent builds can affect the free space reported by the operating system.
+```bash
+git clone https://github.com/Praveensenpai/cargo-thin.git
+cd cargo-thin && cargo install --path .
+```
 
 </details>
 
-[License](LICENSE)
+---
+
+## <img src="https://api.iconify.design/lucide/terminal.svg?color=%23a6e3a1" width="18" height="18" align="absmiddle" /> Usage
+
+```bash
+cargo-thin                         # Open interactive picker
+cargo-thin --path ~/Projects --dry-run
+cargo-thin --path ~/Projects --all --yes
+cargo-thin --path ~/Projects --json
+```
+
+Passing `--yes` alone without `--all` safely exits with code `2` without deleting anything.
+
+Keys: `j/k` move, `Space` toggle, `a` select all, `s` sort, `p` policy, `c` clean, `q` quit.
+
+---
+
+## License
+
+MIT License · [Praveensenpai](https://github.com/Praveensenpai)
